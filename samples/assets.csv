@@ -1,0 +1,4 @@
+asset,owner,risk
+example.test,IT,Low
+portal.example.test,Web,Medium
+192.0.2.10,Infra,High

@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surface Ledger</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172945;font:15px/1.55 'Segoe UI',sans-serif}header{background:#112642;color:white;padding:18px 6%;display:flex;align-items:center;gap:12px}header b{font-size:20px}header span{margin-left:auto;color:#91e2d2}main{max-width:1190px;margin:auto;padding:32px 5%}h1,h2,p{margin:0 0 10px}h1{font-size:32px;letter-spacing:-1px}p,small{color:#536784}section,article,dialog{background:white;border:1px solid #dbe3ed;border-radius:14px;padding:21px;overflow:auto}div,nav{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:18px 0}article{flex:1;min-width:140px;color:#526580}strong{display:block;font-size:32px;color:#122c50}article:last-child{border-bottom:4px solid #dc8228}button,input,select{font:inherit;border:1px solid #cdd7e4;background:white;color:inherit;border-radius:7px;padding:8px 13px;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#088274}.primary,.on{background:#086e66;color:white;border-color:#086e66}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:13px 10px;border-bottom:1px solid #e7edf4;overflow-wrap:anywhere}th{font-size:13px;color:#526580;background:#f6f9fc}td:first-child{font-weight:600}em{font-style:normal;background:#e1f4ef;color:#126958;padding:4px 9px;border-radius:6px}.High,.Critical{background:#ffe4df;color:#9e3227}dialog{width:470px}dialog::backdrop{background:#10274280}label{display:block;margin:15px 0}label input:not([type=checkbox]),label select{display:block;width:100%;margin-top:5px}output{color:#a63220}#pick{margin-left:auto}svg{width:32px}
+</style><header><svg viewBox="0 0 32 32" fill="none" stroke="#70dfcb" stroke-width="2"><path d="M16 2 30 10 16 18 2 10Z M2 16 16 24 30 16 M2 22 16 30 30 22"/></svg><b>Surface Ledger</b><span>Offline review</span></header>
+<main><h1>External asset inventory</h1><p>Compare approved evidence and review changes in exposure.</p>
+<div><button onclick="openForm('scope')">+ Approve assets</button><button class="primary" onclick="openForm('snapshots')">Import snapshot</button><select id="pick" aria-label="Snapshot" onchange="current=+this.value;render()"></select></div>
+<div id="stats"></div><nav><button id="inventory" onclick="view('inventory')">Inventory</button><button id="changes" onclick="view('changes')">Change review</button><button id="history" onclick="view('history')">History</button></nav>
+<section><p id="note"></p><table><thead id="head"></thead><tbody id="body"></tbody></table></section></main>
+<dialog><form><h2 id="title"></h2><aside></aside><output></output><div><button type="button" onclick="dlg.close()">Cancel</button><button class="primary">Save</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id),dlg=document.querySelector('dialog'),form=document.querySelector('form')
+let state,current,tab='inventory',keys,mode,asset
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+async function api(path,data){
+ const r=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Ledger':'1'},body:JSON.stringify(data)}:{})
+ if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(typeof e.detail==='string'?e.detail:'Check inputs and server console')}
+ return r.json()
+}
+async function refresh(last=false){
+ state=await api('state');keys=Object.keys(state.assets).sort()
+ if(last)current=state.history.length-1
+ $('pick').innerHTML=state.history.map((s,i)=>'<option value="'+i+'">'+esc(s.label)+'</option>').join('')||'<option>No snapshots</option>'
+ $('pick').value=current;render()
+}
+function view(v){tab=v;render()}
+function render(){
+ const h=state.history,s=h[current],data=s?.data||{},list=s?.changes||[]
+ for(const b of document.querySelectorAll('nav button'))b.className=b.id===tab?'on':''
+ $('stats').innerHTML=['Approved assets','Observed assets','Open ports','Pending in snapshot'].map((x,i)=>'<article>'+x+'<strong>'+[keys.length,Object.keys(data).length,Object.values(data).flatMap(Object.keys).filter(k=>!k.startsWith('DNS ')).length,list.filter(c=>!c.reviewed).length][i]+'</strong></article>').join('')
+ let cols,rows,note
+ if(tab==='inventory'){
+ cols=['Asset','DNS / service evidence','Owner','Risk',''];note='Owners and risk labels always reflect current assignments.'
+ rows=keys.map((k,i)=>{const a=state.assets[k];return [esc(k)+'<br><small>'+esc(a.approval)+'</small>',Object.entries(data[k]||{}).map(([x,y])=>esc(x+' '+y)).join('<br>')||'No evidence',esc(a.owner),'<em class="'+a.risk+'">'+a.risk+'</em>','<button onclick="openForm(\'assign\','+i+')">Edit</button>']})
+ }else if(tab==='changes'){
+ cols=['Asset','Change','Evidence','Status'];note=current>0?'Compared with '+h[current-1].label+'. Missing observations may reflect incomplete coverage.':'First snapshot sets the baseline.'
+ rows=list.map((c,i)=>[esc(c.asset),esc(c.event),esc(c.detail),c.reviewed?'Reviewed<br><small>'+esc(c.reviewed)+'</small>':'<button onclick="done('+i+')">Mark reviewed</button>'])
+ }else{
+ cols=['Snapshot','Imported UTC','Observed','Pending',''];note='Import full reports in chronological order.'
+ rows=h.map((x,i)=>[esc(x.label),esc(x.time),Object.keys(x.data).length,x.changes.filter(c=>!c.reviewed).length,'<button onclick="current='+i+';$(\'pick\').value=current;view(\'changes\')">Review</button>']).reverse()
+ }
+ $('note').textContent=note
+ $('head').innerHTML='<tr>'+cols.map(x=>'<th>'+x+'</th>').join('')+'</tr>'
+ $('body').innerHTML=rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="5">'+(!keys.length?'Approve your asset CSV to get started.':!h.length?'Import a baseline snapshot.':'No changes to review.')+'</td></tr>'
+}
+function openForm(m,i){
+ mode=m;asset=keys[i];$('title').textContent={scope:'Approve assets',snapshots:'Import full snapshot',assign:'Edit assignment'}[m]
+ form.querySelector('output').textContent=''
+ form.querySelector('aside').innerHTML={
+ scope:'<label>Asset CSV · asset,owner,risk<input name="assets" type="file" required></label><label>Authorization ticket or reference<input name="approval" required minlength="3" maxlength="150"></label><label><input type="checkbox" name="verified" required> I verified written permission for each asset.</label>',
+ snapshots:'<p>Include all evidence for this period. Omissions are flagged as absent.</p><label>Unique label<input name="label" required maxlength="80"></label><label>DNS CSV · asset,type,value<input type="file" name="dns"></label><label>Authorized Nmap XML<input type="file" name="xml"></label>',
+ assign:'<p>'+esc(asset)+'</p><label>Owner<input name="owner" maxlength="80" required></label><label>Risk<select name="risk"><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select></label>'
+ }[m]
+ if(m==='assign'){form.elements.owner.value=state.assets[asset].owner;form.elements.risk.value=state.assets[asset].risk}
+ dlg.showModal()
+}
+form.onsubmit=async e=>{
+ e.preventDefault()
+ try{const data={}
+ for(const [k,v] of new FormData(form))data[k]=v instanceof File?await v.text():v
+ if(mode==='scope')data.verified=!!data.verified
+ if(mode==='assign')data.asset=asset
+ await api(mode,data);dlg.close();await refresh(mode==='snapshots');view(mode==='snapshots'&&current>0?'changes':'inventory')
+ }catch(err){form.querySelector('output').textContent=err.message}
+}
+async function done(i){try{await api('review/'+current+'/'+i,{});await refresh()}catch(e){alert(e.message)}}
+refresh(true).catch(e=>$('note').textContent=e.message)
+</script></html>
